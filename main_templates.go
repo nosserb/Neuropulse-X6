@@ -140,8 +140,18 @@ func (tf *TemplateFormatter) ExtractThemes(analyzer *TextAnalyzer, text string) 
 
 // FormatBulletPoints creates bullet-point summary
 func (tf *TemplateFormatter) FormatBulletPoints(sentences []string, scoredSentences []SummarySentence) string {
-	// Select top scored sentences as bullet points
+	// Calculate bullet count based on compression
 	selectedCount := tf.config.MaxBullets
+	if tf.config.Compression < 0.3 {
+		selectedCount = 7 // Très détaillé
+	} else if tf.config.Compression < 0.5 {
+		selectedCount = 5
+	} else if tf.config.Compression < 0.7 {
+		selectedCount = 4
+	} else {
+		selectedCount = 3
+	}
+
 	if len(scoredSentences) < selectedCount {
 		selectedCount = len(scoredSentences)
 	}
@@ -150,9 +160,13 @@ func (tf *TemplateFormatter) FormatBulletPoints(sentences []string, scoredSenten
 	for i := 0; i < selectedCount; i++ {
 		if i < len(scoredSentences) {
 			text := scoredSentences[i].Content
-			// Shorten if needed
-			if len(text) > 100 {
-				text = text[:100] + "..."
+			// Shorten if needed but keep meaning
+			maxLen := 120
+			if tf.config.Compression > 0.7 {
+				maxLen = 80
+			}
+			if len(text) > maxLen {
+				text = text[:maxLen] + "..."
 			}
 			bullets = append(bullets, fmt.Sprintf("• %s", text))
 		}
@@ -189,7 +203,7 @@ func (tf *TemplateFormatter) FormatExecutive(analyzer *TextAnalyzer, text string
 	return result
 }
 
-// FormatThematic creates thematic organization
+// FormatThematic creates thematic organization with better content
 func (tf *TemplateFormatter) FormatThematic(analyzer *TextAnalyzer, text string, scoredSentences []SummarySentence) string {
 	themes := tf.ExtractThemes(analyzer, text)
 
@@ -197,7 +211,15 @@ func (tf *TemplateFormatter) FormatThematic(analyzer *TextAnalyzer, text string,
 	result.WriteString("🎯 THEMATIC SUMMARY\n")
 	result.WriteString(strings.Repeat("─", 50) + "\n\n")
 
-	for _, theme := range themes {
+	// Calculate sentences per theme based on compression
+	sentencesPerTheme := 2
+	if tf.config.Compression < 0.5 {
+		sentencesPerTheme = 3
+	} else if tf.config.Compression > 0.7 {
+		sentencesPerTheme = 1
+	}
+
+	for themeIdx, theme := range themes {
 		result.WriteString(fmt.Sprintf("📍 %s\n", strings.ToUpper(theme.Name)))
 
 		// Find best sentences for this theme
@@ -218,8 +240,12 @@ func (tf *TemplateFormatter) FormatThematic(analyzer *TextAnalyzer, text string,
 		}
 
 		// Limit sentences per theme
-		if len(themedSentences) > 2 {
-			themedSentences = themedSentences[:2]
+		if len(themedSentences) > sentencesPerTheme {
+			themedSentences = themedSentences[:sentencesPerTheme]
+		}
+
+		if len(themedSentences) == 0 && themeIdx < len(scoredSentences) {
+			themedSentences = append(themedSentences, scoredSentences[themeIdx].Content)
 		}
 
 		for _, sent := range themedSentences {
@@ -257,11 +283,11 @@ func (tf *TemplateFormatter) FormatChronological(analyzer *TextAnalyzer, text st
 	return result.String()
 }
 
-// FormatNarrative creates a flowing narrative summary
+// FormatNarrative creates a flowing narrative summary with better structure
 func (tf *TemplateFormatter) FormatNarrative(analyzer *TextAnalyzer, text string, scoredSentences []SummarySentence) string {
 	var result strings.Builder
 
-	// Intro
+	// Intro - more context
 	intro := tf.GenerateIntelligentOpening(analyzer, text, scoredSentences)
 	result.WriteString(intro + "\n\n")
 
@@ -276,81 +302,107 @@ func (tf *TemplateFormatter) FormatNarrative(analyzer *TextAnalyzer, text string
 	return result.String()
 }
 
-// GenerateIntelligentOpening creates context-aware opening
+// GenerateIntelligentOpening creates context-aware opening with high variance
 func (tf *TemplateFormatter) GenerateIntelligentOpening(analyzer *TextAnalyzer, text string, scoredSentences []SummarySentence) string {
 	sentiment := analyzer.AnalyzeSentiments(text)
 	topConcepts := analyzer.ExtractConcepts(text)
 
-	// Get top concept
-	topConcept := ""
-	topScore := 0.0
-	for _, concept := range topConcepts {
-		if concept.Importance > topScore {
-			topScore = concept.Importance
-			topConcept = concept.Name
-		}
+	// Get top 3 concepts for variety
+	concepts := []string{}
+	for i := 0; i < 3 && i < len(topConcepts); i++ {
+		concepts = append(concepts, topConcepts[i].Name)
 	}
 
-	// Select opening template based on sentiment
+	topConcept := ""
+	if len(concepts) > 0 {
+		topConcept = concepts[0]
+	}
+
+	// Extensive opening templates with good variety
 	openings := []string{
-		fmt.Sprintf("The central theme of %s involves", topConcept),
-		fmt.Sprintf("Fundamentally, %s plays a critical role in", topConcept),
-		fmt.Sprintf("At its core, the discussion around %s reveals", topConcept),
-		fmt.Sprintf("The essence of %s demonstrates", topConcept),
-		fmt.Sprintf("Within the context of %s, one discovers", topConcept),
+		fmt.Sprintf("The central theme of %s involves significant developments", topConcept),
+		fmt.Sprintf("Fundamentally, %s plays a critical role in understanding", topConcept),
+		fmt.Sprintf("At its core, the discussion around %s reveals important insights", topConcept),
+		fmt.Sprintf("The essence of %s demonstrates key principles and concepts", topConcept),
+		fmt.Sprintf("Within the context of %s, one discovers several crucial aspects", topConcept),
+		fmt.Sprintf("A comprehensive examination of %s shows that", topConcept),
+		fmt.Sprintf("When considering %s, several important factors emerge", topConcept),
+		fmt.Sprintf("The analysis of %s brings attention to vital elements", topConcept),
+		fmt.Sprintf("Regarding %s, there are multiple noteworthy considerations", topConcept),
+		fmt.Sprintf("The exploration of %s yields significant understanding", topConcept),
 	}
 
 	if sentiment.Polarity == "negative" {
 		openings = append(openings,
-			fmt.Sprintf("Notably, the challenges surrounding %s include", topConcept),
-			fmt.Sprintf("The complexities of %s highlight", topConcept),
+			fmt.Sprintf("Notably, the challenges surrounding %s are substantial", topConcept),
+			fmt.Sprintf("The complexities of %s highlight concerning issues", topConcept),
+			fmt.Sprintf("Importantly, %s presents serious obstacles that require attention", topConcept),
+			fmt.Sprintf("The difficulties inherent in %s cannot be overlooked", topConcept),
 		)
 	} else if sentiment.Polarity == "positive" {
 		openings = append(openings,
-			fmt.Sprintf("The benefits of %s demonstrate", topConcept),
-			fmt.Sprintf("Significantly, %s shows promise in", topConcept),
+			fmt.Sprintf("The benefits of %s demonstrate promising possibilities", topConcept),
+			fmt.Sprintf("Significantly, %s shows remarkable potential and advantages", topConcept),
+			fmt.Sprintf("The positive aspects of %s are noteworthy and encouraging", topConcept),
+			fmt.Sprintf("Remarkably, %s presents exciting opportunities moving forward", topConcept),
 		)
 	}
 
-	// Select random opening
-	opening := openings[0]
-	if len(openings) > 1 {
-		opening = openings[len(openings)/2]
+	// Vary selection based on text hash
+	textHash := 0
+	for _, c := range text {
+		textHash = (textHash*31 + int(c)) % len(openings)
 	}
 
-	return opening
+	return openings[textHash%len(openings)]
 }
 
-// GenerateIntelligentConclusion creates context-aware conclusion
+// GenerateIntelligentConclusion creates context-aware conclusion with high variance
 func (tf *TemplateFormatter) GenerateIntelligentConclusion(analyzer *TextAnalyzer, text string, scoredSentences []SummarySentence) string {
 	sentiment := analyzer.AnalyzeSentiments(text)
 
 	conclusions := []string{
-		"In summary, these elements combine to form a coherent understanding.",
-		"Ultimately, this reveals the interconnected nature of the subject matter.",
-		"Therefore, the implications are substantial and far-reaching.",
+		"In summary, these elements combine to form a coherent understanding of the subject.",
+		"Ultimately, this reveals the interconnected nature of the factors at play.",
+		"Therefore, the implications are substantial and far-reaching for future developments.",
 		"Consequently, one must consider the broader context and ramifications.",
-		"In essence, the evidence points toward a clear resolution.",
+		"In essence, the evidence points toward a clear and compelling resolution.",
+		"Taken together, these considerations provide a comprehensive perspective.",
+		"In conclusion, the significance of this analysis cannot be understated.",
+		"As demonstrated, the interconnection between these elements is undeniable.",
+		"Clearly, the patterns and trends indicate important conclusions.",
+		"This examination establishes the importance of understanding these dynamics.",
+		"In final analysis, the cumulative impact of these factors is evident.",
+		"The overall assessment suggests that further consideration is warranted.",
+		"These findings underscore the critical nature of the subject matter.",
+		"Looking at this comprehensively, several key takeaways emerge.",
+		"The weight of evidence supports these important conclusions.",
 	}
 
 	if sentiment.Polarity == "negative" {
 		conclusions = append(conclusions,
-			"Nevertheless, addressing these challenges remains critical.",
-			"Despite the obstacles, solutions are within reach.",
+			"Nevertheless, addressing these challenges remains urgently critical.",
+			"Despite the significant obstacles, solutions and alternatives exist.",
+			"However, awareness and action can mitigate the negative aspects.",
+			"While serious concerns persist, proactive measures can help resolve them.",
+			"The challenges are formidable, but not insurmountable with proper attention.",
 		)
 	} else if sentiment.Polarity == "positive" {
 		conclusions = append(conclusions,
-			"This advancement opens new possibilities for the future.",
-			"These developments mark a significant step forward.",
+			"This advancement opens new possibilities and opportunities for the future.",
+			"These developments mark a significant and encouraging step forward.",
+			"The positive trajectory suggests continued success and growth ahead.",
+			"Such progress indicates promising developments in the years to come.",
+			"These accomplishments demonstrate the potential for further improvements.",
 		)
 	}
 
-	// Select conclusion
+	// Vary selection based on sentence count
 	idx := len(scoredSentences) % len(conclusions)
 	return conclusions[idx]
 }
 
-// SynthesizeBody creates synthesized middle content
+// SynthesizeBody creates synthesized middle content with variable length
 func (tf *TemplateFormatter) SynthesizeBody(analyzer *TextAnalyzer, text string, scoredSentences []SummarySentence) string {
 	// Create synthesized content bridges
 	connectors := []string{
@@ -362,19 +414,31 @@ func (tf *TemplateFormatter) SynthesizeBody(analyzer *TextAnalyzer, text string,
 		"Notably,",
 		"Indeed,",
 		"Essentially,",
+		"In fact,",
+		"As a result,",
 	}
 
 	var body strings.Builder
 
-	// Take top 2-3 scored sentences and synthesize between them
-	maxSentences := 3
+	// Determine sentence count based on compression
+	maxSentences := 2
+	if tf.config.Compression < 0.3 {
+		maxSentences = 6
+	} else if tf.config.Compression < 0.5 {
+		maxSentences = 4
+	} else if tf.config.Compression < 0.7 {
+		maxSentences = 3
+	} else {
+		maxSentences = 2
+	}
+
 	if len(scoredSentences) > maxSentences {
 		scoredSentences = scoredSentences[:maxSentences]
 	}
 
 	for i, scored := range scoredSentences {
 		if i > 0 && i < len(connectors) {
-			body.WriteString(connectors[i] + " ")
+			body.WriteString(connectors[i%len(connectors)] + " ")
 		}
 		body.WriteString(scored.Content + " ")
 	}
