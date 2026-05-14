@@ -824,6 +824,37 @@ func (se *SummaryEngine) Summarize(text string) map[string]interface{} {
 	return result
 }
 
+// SummarizeWithTemplate summarizes text and applies template formatting
+func (se *SummaryEngine) SummarizeWithTemplate(text string, templateType string) map[string]interface{} {
+	result := make(map[string]interface{})
+
+	text = strings.TrimSpace(text)
+
+	// Extract analysis info
+	concepts := se.Analyzer.ExtractConcepts(text)
+	sentiment := se.Analyzer.AnalyzeSentiments(text)
+
+	// Score sentences for template formatting
+	scoredSentences := se.ScoreSentences(text)
+
+	// Create formatter with config
+	config := NewSummaryConfig(se.Mode, se.CompressionRatio, templateType)
+	formatter := NewTemplateFormatter(config)
+
+	// Apply template and get formatted summary
+	summary := formatter.ApplyTemplate(se.Analyzer, text, scoredSentences)
+
+	result["summary"] = summary
+	result["compression_ratio"] = se.CompressionRatio
+	result["concepts_count"] = len(concepts)
+	result["sentiment"] = sentiment.Polarity
+	result["original_length"] = len(text)
+	result["summary_length"] = len(summary)
+	result["template_type"] = templateType
+
+	return result
+}
+
 // ======================================================================
 // MAIN PROGRAM
 // ======================================================================
@@ -835,6 +866,7 @@ func main() {
 	inputFile := flag.String("input", "", "input text file")
 	outputJSON := flag.Bool("json", false, "output as JSON")
 	showStats := flag.Bool("stats", true, "show statistics")
+	template := flag.String("template", "narrative", "output template: narrative, bullet-points, executive, thematic, chronological")
 
 	flag.Parse()
 
@@ -876,13 +908,14 @@ func main() {
 	fmt.Printf("⚙️  Configuration:\n")
 	fmt.Printf("   Mode: %s\n", *mode)
 	fmt.Printf("   Compression: %.1f%%\n", (*compression)*100)
+	fmt.Printf("   Template: %s\n", *template)
 	fmt.Printf("   Input length: %d characters\n\n", len(text))
 
 	start := time.Now()
 	engine := NewSummaryEngine(*compression, *mode)
 
 	fmt.Printf("⏳ Processing...\n")
-	result := engine.Summarize(text)
+	result := engine.SummarizeWithTemplate(text, *template)
 	elapsed := time.Since(start)
 
 	fmt.Printf("✅ Complete in %.2f seconds\n\n", elapsed.Seconds())
