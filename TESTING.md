@@ -459,5 +459,5 @@ time ./neuropulse-x6 -input long_text.txt -compression 0.5
 ---
 
 **Last Updated**: May 14, 2026  
-**Version**: V5.1  
+**Version**: X6 V1.0.0 
 **Status**: ✅ PRODUCTION READY
